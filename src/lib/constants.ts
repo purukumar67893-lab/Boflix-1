@@ -23,6 +23,8 @@ export const DUBBING_OPTIONS = [
   { label: 'Tamil', value: 'Tamil' },
   { label: 'Malayalam', value: 'Malayalam' },
   { label: 'Kannada', value: 'Kannada' },
+  { label: 'Korean', value: 'Korean' },
+  { label: 'Japanese', value: 'Japanese' },
 ] as const;
 
 export const COUNTRY_OPTIONS = [
@@ -40,3 +42,13 @@ export const SORT_OPTIONS = [
   { label: 'Newly Added', value: 'created' },
   { label: 'Top Rated', value: 'rating' },
 ] as const;
+
+export const YEAR_OPTIONS = [
+  { label: 'All Years', value: '' },
+  ...Array.from({ length: 16 }, (_, idx) => {
+    const yr = String(new Date().getFullYear() - idx);
+    return { label: yr, value: yr };
+  }),
+] as const;
+
+export const ADMIN_BOOTSTRAP_EMAIL = 'purusinha6567890@gmail.com';

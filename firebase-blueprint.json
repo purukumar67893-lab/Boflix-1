@@ -1,0 +1,215 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Non-sensitive user preferences and display metadata.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "theme": { "type": "string", "enum": ["dark", "light"] },
+        "preferredLanguage": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "theme", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated user PII such as email address and provider status.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "emailVerified": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "emailVerified", "updatedAt"]
+    },
+    "SavedMediaEntry": {
+      "title": "SavedMediaEntry",
+      "description": "Watchlist or Favorite title saved by a user.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "backdropPath": { "type": "string", "maxLength": 600 },
+        "releaseYear": { "type": "string", "maxLength": 20 },
+        "mediaType": { "type": "string", "enum": ["movie", "tv"] },
+        "voteAverage": { "type": "string", "maxLength": 12 },
+        "country": { "type": "string", "maxLength": 80 },
+        "genres": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "id", "title", "mediaType", "createdAt"]
+    },
+    "WatchHistoryEntry": {
+      "title": "WatchHistoryEntry",
+      "description": "Continue watching and recently viewed playback progress.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "backdropPath": { "type": "string", "maxLength": 600 },
+        "releaseYear": { "type": "string", "maxLength": 20 },
+        "mediaType": { "type": "string", "enum": ["movie", "tv"] },
+        "voteAverage": { "type": "string", "maxLength": 12 },
+        "season": { "type": "number" },
+        "episode": { "type": "number" },
+        "progressSeconds": { "type": "number" },
+        "durationSeconds": { "type": "number" },
+        "watchedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "id", "title", "mediaType", "season", "episode", "progressSeconds", "durationSeconds", "watchedAt", "updatedAt"]
+    },
+    "SearchHistoryEntry": {
+      "title": "SearchHistoryEntry",
+      "description": "Saved search query for a user.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "query": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "query", "createdAt"]
+    },
+    "NotificationEntry": {
+      "title": "NotificationEntry",
+      "description": "User notification for releases or watchlist alerts.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "mediaId": { "type": "string", "maxLength": 128 },
+        "mediaType": { "type": "string", "enum": ["movie", "tv"] },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "message", "read", "createdAt"]
+    },
+    "CatalogEntry": {
+      "title": "CatalogEntry",
+      "description": "Admin-managed movie or web series entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "description": { "type": "string", "maxLength": 3000 },
+        "mediaType": { "type": "string", "enum": ["movie", "tv"] },
+        "backdropPath": { "type": "string", "maxLength": 600 },
+        "posterPath": { "type": "string", "maxLength": 600 },
+        "releaseYear": { "type": "string", "maxLength": 20 },
+        "voteAverage": { "type": "string", "maxLength": 12 },
+        "contentRating": { "type": "string", "maxLength": 20 },
+        "country": { "type": "string", "maxLength": 80 },
+        "language": { "type": "string", "maxLength": 60 },
+        "genres": { "type": "array" },
+        "categories": { "type": "array" },
+        "trailerUrl": { "type": "string", "maxLength": 600 },
+        "streamUrls": { "type": "array" },
+        "seasons": { "type": "array" },
+        "published": { "type": "boolean" },
+        "featured": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "mediaType", "published", "featured", "createdBy", "createdAt", "updatedAt"]
+    },
+    "CategoryEntry": {
+      "title": "CategoryEntry",
+      "description": "Admin-managed homepage or browse category metadata.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "subtitle": { "type": "string", "maxLength": 240 },
+        "order": { "type": "number" },
+        "published": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "order", "published", "updatedAt"]
+    },
+    "BrokenLinkReport": {
+      "title": "BrokenLinkReport",
+      "description": "Broken video stream report submitted by a verified user.",
+      "type": "object",
+      "properties": {
+        "reporterId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "mediaId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "mediaType": { "type": "string", "enum": ["movie", "tv"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "serverId": { "type": "string", "maxLength": 80 },
+        "season": { "type": "number" },
+        "episode": { "type": "number" },
+        "reason": { "type": "string", "minLength": 3, "maxLength": 500 },
+        "status": { "type": "string", "enum": ["open", "resolved", "dismissed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reporterId", "mediaId", "mediaType", "title", "reason", "status", "createdAt", "updatedAt"]
+    },
+    "AdminRole": {
+      "title": "AdminRole",
+      "description": "Trusted administrator grant document.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "grantedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "grantedBy", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User non-PII profile document."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Isolated PII subcollection for user email and account details."
+    },
+    "/users/{userId}/watchlist/{mediaKey}": {
+      "schema": { "$ref": "#/entities/SavedMediaEntry" },
+      "description": "User synced watchlist items."
+    },
+    "/users/{userId}/favorites/{mediaKey}": {
+      "schema": { "$ref": "#/entities/SavedMediaEntry" },
+      "description": "User synced favorite titles."
+    },
+    "/users/{userId}/history/{mediaKey}": {
+      "schema": { "$ref": "#/entities/WatchHistoryEntry" },
+      "description": "User recently watched & continue watching progress."
+    },
+    "/users/{userId}/searchHistory/{entryId}": {
+      "schema": { "$ref": "#/entities/SearchHistoryEntry" },
+      "description": "User search history queries."
+    },
+    "/users/{userId}/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/NotificationEntry" },
+      "description": "User release & system notifications."
+    },
+    "/catalog/{itemId}": {
+      "schema": { "$ref": "#/entities/CatalogEntry" },
+      "description": "Admin-managed custom movies and web series."
+    },
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/CategoryEntry" },
+      "description": "Admin-managed category overrides and featured sections."
+    },
+    "/brokenLinkReports/{reportId}": {
+      "schema": { "$ref": "#/entities/BrokenLinkReport" },
+      "description": "Broken stream link reports."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRole" },
+      "description": "Authorized admin UIDs."
+    }
+  }
+}

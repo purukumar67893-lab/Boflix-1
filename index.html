@@ -3,18 +3,50 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Boflix — Webseries &amp; Movies</title>
+    <title>Boflix – Stream Movies, Anime &amp; Prestige Web Series</title>
     <meta
       name="description"
-      content="Boflix — Watch and discover curated movies, regional cinema, and prestige web series."
+      content="Discover and stream trending movies, Bollywood, South Indian Hindi dubbed, K-dramas, anime, and prestige web series on Boflix."
     />
-    <meta property="og:title" content="Boflix — Webseries & Movies" />
+    <meta name="theme-color" content="#09090B" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Boflix" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="icon" href="/favicon.ico" />
+
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Boflix" />
+    <meta property="og:title" content="Boflix – Stream Movies, Anime & Web Series" />
     <meta
       property="og:description"
-      content="Boflix — Watch and discover curated movies, regional cinema, and prestige web series."
+      content="Discover and stream trending movies, Bollywood, South Indian Hindi dubbed, K-dramas, anime, and prestige web series on Boflix."
     />
-    <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Boflix – Stream Movies, Anime & Web Series" />
+    <meta
+      name="twitter:description"
+      content="Discover and stream trending movies, Bollywood, South Indian Hindi dubbed, K-dramas, anime, and prestige web series on Boflix."
+    />
+
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "Boflix",
+        "applicationCategory": "EntertainmentApplication",
+        "operatingSystem": "All",
+        "description": "Discover and stream trending movies, Bollywood, South Indian Hindi dubbed, K-dramas, anime, and prestige web series.",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        }
+      }
+    </script>
+
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link rel="preconnect" href="https://web.nxsha.app" crossorigin />
@@ -24,7 +56,7 @@
       rel="stylesheet"
     />
   </head>
-  <body class="bg-[#09090B] text-zinc-100 antialiased selection:bg-rose-600/30 selection:text-white">
+  <body class="bg-zinc-50 text-zinc-900 dark:bg-[#09090B] dark:text-zinc-100 antialiased selection:bg-rose-600/30 selection:text-white">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
   --font-display: "Outfit", ui-sans-serif, system-ui, sans-serif;
@@ -8,16 +9,25 @@
 
 @layer base {
   html {
+    font-family: var(--font-sans);
+    color-scheme: light dark;
+  }
+
+  html.dark {
     background-color: #09090b;
     color: #f4f4f5;
-    font-family: var(--font-sans);
     color-scheme: dark;
   }
 
+  html:not(.dark) {
+    background-color: #f8fafc;
+    color: #0f172a;
+    color-scheme: light;
+  }
+
   body {
-    background-color: #09090b;
-    color: #f4f4f5;
     overflow-x: hidden;
+    transition: background-color 180ms ease, color 180ms ease;
   }
 
   h1, h2, h3, h4 {

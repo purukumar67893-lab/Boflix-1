@@ -1,9 +1,11 @@
+import 'dotenv/config';
 import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import type {
   BrowseResponse,
   CuratedCollection,
+  EpisodeInfo,
   GenreItem,
   HomeCatalogResponse,
   MediaDetail,
@@ -17,6 +19,9 @@ const __dirname = path.dirname(__filename);
 
 const API_BASE_V3 = 'https://api2.imdb3.shop/api';
 const API_BASE_V4 = 'https://api2.imdb4.shop';
+const TMDB_BASE = 'https://api.themoviedb.org/3';
+const TMDB_IMG_W500 = 'https://image.tmdb.org/t/p/w500';
+const TMDB_IMG_W1280 = 'https://image.tmdb.org/t/p/w1280';
 
 const REQUEST_HEADERS = {
   'User-Agent':
@@ -59,6 +64,43 @@ async function fetchJson<T>(url: string, timeoutMs = 9000): Promise<T> {
       throw new Error(`Upstream HTTP ${res.status}`);
     }
     return (await res.json()) as T;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function getTmdbCredential(): string {
+  return (process.env.TMDB_API_KEY || '').trim();
+}
+
+async function tmdbFetch<T>(
+  endpoint: string,
+  params: Record<string, string> = {},
+  timeoutMs = 7000
+): Promise<T | null> {
+  const cred = getTmdbCredential();
+  if (!cred) return null;
+
+  const isBearer = cred.startsWith('eyJ');
+  const qs = new URLSearchParams(params);
+  if (!isBearer) {
+    qs.set('api_key', cred);
+  }
+  const sep = endpoint.includes('?') ? '&' : '?';
+  const url = `${TMDB_BASE}${endpoint}${sep}${qs.toString()}`;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    if (isBearer) {
+      headers.Authorization = `Bearer ${cred}`;
+    }
+    const res = await fetch(url, { headers, signal: controller.signal });
+    if (!res.ok) return null;
+    return (await res.json()) as T;
+  } catch {
+    return null;
   } finally {
     clearTimeout(timer);
   }
@@ -130,6 +172,49 @@ interface RawMediaRow {
   tm_id?: string;
 }
 
+interface TmdbMediaRow {
+  id?: number;
+  title?: string;
+  name?: string;
+  poster_path?: string | null;
+  backdrop_path?: string | null;
+  release_date?: string;
+  first_air_date?: string;
+  media_type?: string;
+  vote_average?: number;
+  overview?: string;
+  original_language?: string;
+  origin_country?: string[];
+  genre_ids?: number[];
+  adult?: boolean;
+}
+
+const TMDB_GENRE_MAP: Record<number, string> = {
+  28: 'Action',
+  12: 'Adventure',
+  16: 'Animation',
+  35: 'Comedy',
+  80: 'Crime',
+  99: 'Documentary',
+  18: 'Drama',
+  10751: 'Family',
+  14: 'Fantasy',
+  36: 'History',
+  27: 'Horror',
+  10402: 'Music',
+  9648: 'Mystery',
+  10749: 'Romance',
+  878: 'Sci-Fi',
+  10770: 'TV Movie',
+  53: 'Thriller',
+  10752: 'War',
+  37: 'Western',
+  10759: 'Action & Adventure',
+  10762: 'Kids',
+  10765: 'Sci-Fi & Fantasy',
+  10768: 'War & Politics',
+};
+
 let genreLookupCache: Record<string, string> = {};
 
 const EXCLUDED_GENRE_TIDS = new Set(['101', '315', '273']);
@@ -188,6 +273,36 @@ function mapMediaItem(row: RawMediaRow): MediaItem {
     genreIds,
     genres,
     info: cleanText(row.info),
+    source: 'catalog',
+  };
+}
+
+function mapTmdbItem(row: TmdbMediaRow, fallbackType: MediaType = 'movie'): MediaItem {
+  const mediaType: MediaType =
+    row.media_type === 'tv' || (!row.media_type && fallbackType === 'tv') ? 'tv' : 'movie';
+  const gids = Array.isArray(row.genre_ids) ? row.genre_ids : [];
+  const genres = gids.map((id) => TMDB_GENRE_MAP[id]).filter(Boolean);
+  const poster = row.poster_path ? `${TMDB_IMG_W500}${row.poster_path}` : '';
+  const backdrop = row.backdrop_path ? `${TMDB_IMG_W1280}${row.backdrop_path}` : poster;
+  const rawDate = row.release_date || row.first_air_date || '';
+
+  return {
+    id: String(row.id || ''),
+    tmdbId: String(row.id || ''),
+    title: cleanText(row.title || row.name) || 'Untitled',
+    backdropPath: poster || backdrop,
+    posterPath: poster,
+    releaseYear: parseReleaseYear(rawDate),
+    releaseDateRaw: rawDate,
+    mediaType,
+    voteAverage: normalizeRating(row.vote_average),
+    country: row.origin_country?.[0] || (row.original_language === 'hi' ? 'India' : ''),
+    language: row.original_language ? row.original_language.toUpperCase() : undefined,
+    contentRating: row.adult ? '18+' : mediaType === 'tv' ? 'TV-14' : 'PG-13',
+    genres,
+    genreIds: gids.map(String),
+    overview: cleanText(row.overview),
+    source: 'tmdb',
   };
 }
 
@@ -199,6 +314,8 @@ function mapMediaDetail(row: RawMediaRow): MediaDetail {
 
   return {
     ...base,
+    contentRating: base.mediaType === 'tv' ? 'TV-14' : 'UA 13+',
+    languages: base.country === 'India' ? ['Hindi', 'English'] : ['English', 'Hindi'],
     description: cleanText(row.dis) || 'No synopsis available for this title yet.',
     durationMinutes,
     trailerUrl: cleanText(row.trailer),
@@ -267,93 +384,195 @@ function filterByLanguage(items: MediaItem[], mode: 'hindi' | 'english'): MediaI
   );
 }
 
-const VIRTUAL_LANGUAGE_COLLECTIONS: Record<
-  string,
-  {
-    title: string;
-    subtitle: string;
-    type: '1' | '2';
-    lang: 'hindi' | 'english';
-  }
-> = {
-  'hindi-movies': {
-    title: 'Hindi Movies',
-    subtitle: 'Bollywood releases & Hindi-dubbed cinema organized in Hindi',
-    type: '1',
-    lang: 'hindi',
-  },
-  'english-movies': {
-    title: 'English Movies',
-    subtitle: 'Original English Hollywood & international feature films',
-    type: '1',
-    lang: 'english',
-  },
-  'hindi-series': {
-    title: 'Hindi Web Series',
-    subtitle: 'Popular Hindi originals & Hindi-dubbed episodic series',
-    type: '2',
-    lang: 'hindi',
-  },
-  'english-series': {
-    title: 'English Web Series',
-    subtitle: 'Original English drama, thriller & sci-fi web series',
-    type: '2',
-    lang: 'english',
-  },
-};
+interface CollectionConfig {
+  id: string;
+  title: string;
+  subtitle: string;
+  isTopTen?: boolean;
+  tmdbEndpoint?: string;
+  tmdbParams?: Record<string, string>;
+  tmdbFallbackType?: MediaType;
+  netmirrorMode: 'trending' | 'filter';
+  trendingId?: string;
+  filterParams?: Record<string, string>;
+  langMode?: 'hindi' | 'english';
+}
 
-const CURATED_COLLECTION_META: Array<{ id: string; title: string; subtitle: string }> = [
-  { id: '11', title: 'Trending Now', subtitle: 'Most watched films and web series across regions' },
+const HOMEPAGE_COLLECTIONS: CollectionConfig[] = [
+  {
+    id: '11',
+    title: 'Trending Today',
+    subtitle: 'Most watched films and web series streaming right now',
+    tmdbEndpoint: '/trending/all/day',
+    netmirrorMode: 'trending',
+    trendingId: '11',
+  },
+  {
+    id: 'popular-movies',
+    title: 'Popular Movies',
+    subtitle: 'Audience favorites and blockbuster theatrical hits',
+    tmdbEndpoint: '/movie/popular',
+    tmdbFallbackType: 'movie',
+    netmirrorMode: 'filter',
+    filterParams: { type: '1', sort_by: 'rating' },
+  },
+  {
+    id: 'bollywood-latest',
+    title: 'Latest Bollywood Movies',
+    subtitle: 'Fresh Hindi cinema releases straight from Mumbai',
+    tmdbEndpoint: '/discover/movie',
+    tmdbParams: { with_origin_country: 'IN', with_original_language: 'hi', sort_by: 'popularity.desc' },
+    tmdbFallbackType: 'movie',
+    netmirrorMode: 'filter',
+    filterParams: { type: '1', country: 'India', sort_by: 'date' },
+    langMode: 'hindi',
+  },
+  {
+    id: '15',
+    title: 'South Indian Movies in Hindi',
+    subtitle: 'Telugu, Tamil, Malayalam, and Kannada action dramas in Hindi',
+    netmirrorMode: 'trending',
+    trendingId: '15',
+  },
   {
     id: 'hindi-movies',
-    title: VIRTUAL_LANGUAGE_COLLECTIONS['hindi-movies'].title,
-    subtitle: VIRTUAL_LANGUAGE_COLLECTIONS['hindi-movies'].subtitle,
-  },
-  {
-    id: 'english-movies',
-    title: VIRTUAL_LANGUAGE_COLLECTIONS['english-movies'].title,
-    subtitle: VIRTUAL_LANGUAGE_COLLECTIONS['english-movies'].subtitle,
+    title: 'Hollywood Movies in Hindi',
+    subtitle: 'International action & sci-fi blockbusters dubbed in Hindi',
+    netmirrorMode: 'filter',
+    filterParams: { type: '1', dubbing: 'Hindi', country: 'United States', sort_by: 'date' },
+    langMode: 'hindi',
   },
   {
     id: 'hindi-series',
-    title: VIRTUAL_LANGUAGE_COLLECTIONS['hindi-series'].title,
-    subtitle: VIRTUAL_LANGUAGE_COLLECTIONS['hindi-series'].subtitle,
+    title: 'Hindi Web Series',
+    subtitle: 'Acclaimed Hindi originals & dubbed multi-season series',
+    netmirrorMode: 'filter',
+    filterParams: { type: '2', dubbing: 'Hindi', sort_by: 'date' },
+    langMode: 'hindi',
   },
   {
     id: 'english-series',
-    title: VIRTUAL_LANGUAGE_COLLECTIONS['english-series'].title,
-    subtitle: VIRTUAL_LANGUAGE_COLLECTIONS['english-series'].subtitle,
+    title: 'English Web Series',
+    subtitle: 'Original English drama, crime, thriller & sci-fi series',
+    tmdbEndpoint: '/tv/popular',
+    tmdbFallbackType: 'tv',
+    netmirrorMode: 'filter',
+    filterParams: { type: '2', country: 'United States', sort_by: 'date' },
+    langMode: 'english',
   },
-  { id: '15', title: 'South Indian Cinema', subtitle: 'Telugu, Tamil, Malayalam, and Kannada standouts' },
-  { id: '18', title: 'K-Drama Essentials', subtitle: 'Korean series and limited romance thrillers' },
-  { id: '9', title: 'Top Rated Series', subtitle: 'Critically acclaimed episodic storytelling' },
+  {
+    id: '18',
+    title: 'Korean Dramas',
+    subtitle: 'Seoul romance, thriller & mystery limited series',
+    tmdbEndpoint: '/discover/tv',
+    tmdbParams: { with_origin_country: 'KR', sort_by: 'popularity.desc' },
+    tmdbFallbackType: 'tv',
+    netmirrorMode: 'trending',
+    trendingId: '18',
+  },
+  {
+    id: 'anime-collection',
+    title: 'Anime Collection',
+    subtitle: 'Top shonen, seinen & Japanese animated series and films',
+    tmdbEndpoint: '/discover/tv',
+    tmdbParams: { with_genres: '16', with_origin_country: 'JP', sort_by: 'popularity.desc' },
+    tmdbFallbackType: 'tv',
+    netmirrorMode: 'filter',
+    filterParams: { country: 'Japan', sort_by: 'rating' },
+  },
+  {
+    id: 'top-10',
+    title: 'Top 10 Movies',
+    subtitle: 'Highest-rated critically acclaimed films of all time',
+    isTopTen: true,
+    tmdbEndpoint: '/movie/top_rated',
+    tmdbFallbackType: 'movie',
+    netmirrorMode: 'filter',
+    filterParams: { type: '1', sort_by: 'rating' },
+  },
+  {
+    id: 'upcoming-movies',
+    title: 'Upcoming Movies',
+    subtitle: 'Anticipated premieres and upcoming theatrical releases',
+    tmdbEndpoint: '/movie/upcoming',
+    tmdbFallbackType: 'movie',
+    netmirrorMode: 'filter',
+    filterParams: { type: '1', sort_by: 'date' },
+  },
+  {
+    id: 'recently-added',
+    title: 'Recently Added',
+    subtitle: 'Newest movies and episodes indexed on Boflix today',
+    tmdbEndpoint: '/movie/now_playing',
+    tmdbFallbackType: 'movie',
+    netmirrorMode: 'filter',
+    filterParams: { sort_by: 'created' },
+  },
 ];
 
-async function fetchCollection(id: string, page = 0): Promise<BrowseResponse & { title?: string }> {
-  const cacheKey = `collection:${id}:${page}`;
+async function fetchCollection(id: string, page = 0): Promise<BrowseResponse> {
+  const cacheKey = `collection:${id}:${page}:${Boolean(getTmdbCredential())}`;
   const cached = getCached<BrowseResponse>(cacheKey);
   if (cached) return cached;
 
   await loadGenres().catch(() => []);
 
-  const virtualMeta = VIRTUAL_LANGUAGE_COLLECTIONS[id];
-  if (virtualMeta) {
+  // Legacy virtual ids compatibility
+  const normalizedId = id === 'english-movies' ? 'popular-movies' : id === '9' ? 'top-10' : id;
+  const cfg = HOMEPAGE_COLLECTIONS.find((c) => c.id === normalizedId);
+
+  // If TMDB key is configured and collection defines a TMDB feed, prefer TMDB for rich metadata
+  if (cfg?.tmdbEndpoint && getTmdbCredential()) {
+    const tmdbPage = String(page + 1);
+    const data = await tmdbFetch<{
+      results?: TmdbMediaRow[];
+      total_pages?: number;
+      total_results?: number;
+    }>(cfg.tmdbEndpoint, {
+      ...(cfg.tmdbParams || {}),
+      page: tmdbPage,
+    });
+
+    if (data?.results && data.results.length > 0) {
+      let mapped = data.results
+        .filter((r) => r.id && (r.title || r.name) && (r.poster_path || r.backdrop_path))
+        .map((r, idx) => ({
+          ...mapTmdbItem(r, cfg.tmdbFallbackType || 'movie'),
+          rank: cfg.isTopTen && page === 0 ? idx + 1 : undefined,
+        }));
+      if (cfg.isTopTen && page === 0) {
+        mapped = mapped.slice(0, 10);
+      }
+      const payload: BrowseResponse = {
+        results: mapped,
+        pager: {
+          currentPage: page,
+          itemsPerPage: mapped.length,
+          totalPages: Math.min(data.total_pages || 1, 50),
+          totalResults: cfg.isTopTen ? 10 : Number(data.total_results || mapped.length),
+        },
+      };
+      setCached(cacheKey, payload, 5 * 60 * 1000);
+      return payload;
+    }
+  }
+
+  // Catalog API fallback / primary for NetMirror regional/Hindi collections
+  if (cfg && cfg.netmirrorMode === 'filter' && cfg.filterParams) {
     const params = new URLSearchParams({
       page: String(page),
-      type: virtualMeta.type,
-      sort_by: 'date',
+      ...cfg.filterParams,
     });
-    if (virtualMeta.lang === 'hindi') {
-      params.set('dubbing', 'Hindi');
-    } else {
-      params.set('country', 'United States');
-    }
-
     const raw = await fetchJson<{ results?: RawMediaRow[]; pager?: unknown }>(
       `${API_BASE_V3}/movies/list/filter?${params.toString()}`
     );
-    const mapped = (raw.results || []).map(mapMediaItem).filter((item) => item.id);
-    const results = filterByLanguage(mapped, virtualMeta.lang);
+    let results = (raw.results || []).map(mapMediaItem).filter((item) => item.id);
+    if (cfg.langMode) {
+      results = filterByLanguage(results, cfg.langMode);
+    }
+    if (cfg.isTopTen && page === 0) {
+      results = results.slice(0, 10).map((item, idx) => ({ ...item, rank: idx + 1 }));
+    }
     const payload: BrowseResponse = {
       results,
       pager: mapPager(raw.pager, results.length),
@@ -362,10 +581,14 @@ async function fetchCollection(id: string, page = 0): Promise<BrowseResponse & {
     return payload;
   }
 
+  const trendingId = cfg?.trendingId || id;
   const raw = await fetchJson<{ results?: RawMediaRow[]; pager?: unknown }>(
-    `${API_BASE_V3}/tranding/list?page=${page}&id=${encodeURIComponent(id)}`
+    `${API_BASE_V3}/tranding/list?page=${page}&id=${encodeURIComponent(trendingId)}`
   );
-  const results = (raw.results || []).map(mapMediaItem).filter((item) => item.id);
+  let results = (raw.results || []).map(mapMediaItem).filter((item) => item.id);
+  if (id === 'english-movies') {
+    results = filterByLanguage(results, 'english');
+  }
   const payload: BrowseResponse = {
     results,
     pager: mapPager(raw.pager, results.length),
@@ -374,15 +597,140 @@ async function fetchCollection(id: string, page = 0): Promise<BrowseResponse & {
   return payload;
 }
 
+async function fetchTmdbDetail(mediaType: MediaType, id: string): Promise<MediaDetail | null> {
+  if (!getTmdbCredential()) return null;
+
+  interface TmdbDetailPayload {
+    id?: number;
+    title?: string;
+    name?: string;
+    tagline?: string;
+    overview?: string;
+    backdrop_path?: string | null;
+    poster_path?: string | null;
+    release_date?: string;
+    first_air_date?: string;
+    vote_average?: number;
+    runtime?: number;
+    episode_run_time?: number[];
+    origin_country?: string[];
+    spoken_languages?: Array<{ english_name?: string; name?: string }>;
+    genres?: Array<{ id?: number; name?: string }>;
+    seasons?: Array<{
+      season_number?: number;
+      episode_count?: number;
+      name?: string;
+      overview?: string;
+      poster_path?: string | null;
+    }>;
+    credits?: {
+      cast?: Array<{ id?: number; name?: string; character?: string; profile_path?: string | null }>;
+      crew?: Array<{ name?: string; job?: string }>;
+    };
+    videos?: {
+      results?: Array<{ key?: string; site?: string; type?: string; official?: boolean }>;
+    };
+    content_ratings?: { results?: Array<{ iso_3166_1?: string; rating?: string }> };
+    release_dates?: {
+      results?: Array<{ iso_3166_1?: string; release_dates?: Array<{ certification?: string }> }>;
+    };
+  }
+
+  const append =
+    mediaType === 'tv'
+      ? 'credits,videos,content_ratings'
+      : 'credits,videos,release_dates';
+
+  const data = await tmdbFetch<TmdbDetailPayload>(`/${mediaType}/${encodeURIComponent(id)}`, {
+    append_to_response: append,
+  });
+
+  if (!data?.id) return null;
+
+  const trailer =
+    data.videos?.results?.find((v) => v.site === 'YouTube' && v.type === 'Trailer' && v.official) ||
+    data.videos?.results?.find((v) => v.site === 'YouTube' && v.type === 'Trailer') ||
+    data.videos?.results?.find((v) => v.site === 'YouTube');
+
+  const director =
+    data.credits?.crew?.find((c) => c.job === 'Director')?.name ||
+    data.credits?.crew?.find((c) => c.job === 'Executive Producer')?.name;
+
+  let contentRating = mediaType === 'tv' ? 'TV-14' : 'PG-13';
+  if (mediaType === 'tv') {
+    const cr =
+      data.content_ratings?.results?.find((r) => r.iso_3166_1 === 'US' || r.iso_3166_1 === 'IN')
+        ?.rating || data.content_ratings?.results?.[0]?.rating;
+    if (cr) contentRating = cr;
+  } else {
+    const rd =
+      data.release_dates?.results?.find((r) => r.iso_3166_1 === 'US' || r.iso_3166_1 === 'IN')
+        ?.release_dates?.find((x) => x.certification)?.certification;
+    if (rd) contentRating = rd;
+  }
+
+  const poster = data.poster_path ? `${TMDB_IMG_W500}${data.poster_path}` : '';
+  const backdrop = data.backdrop_path ? `${TMDB_IMG_W1280}${data.backdrop_path}` : poster;
+  const rawDate = data.release_date || data.first_air_date || '';
+
+  return {
+    id: String(data.id),
+    tmdbId: String(data.id),
+    subjectId: '',
+    title: cleanText(data.title || data.name) || 'Untitled',
+    tagline: cleanText(data.tagline),
+    director: cleanText(director),
+    contentRating,
+    languages: (data.spoken_languages || [])
+      .map((l) => l.english_name || l.name || '')
+      .filter(Boolean)
+      .slice(0, 5),
+    backdropPath: backdrop || poster,
+    posterPath: poster,
+    releaseYear: parseReleaseYear(rawDate),
+    releaseDateRaw: rawDate,
+    mediaType,
+    voteAverage: normalizeRating(data.vote_average),
+    country: data.origin_country?.[0] || 'US',
+    genreIds: (data.genres || []).map((g) => String(g.id || '')),
+    genres: (data.genres || []).map((g) => g.name || '').filter(Boolean),
+    description: cleanText(data.overview) || 'No synopsis available for this title yet.',
+    durationMinutes:
+      data.runtime || (data.episode_run_time && data.episode_run_time[0]) || null,
+    trailerUrl: '',
+    trailerEmbedUrl: trailer?.key
+      ? `https://www.youtube.com/embed/${encodeURIComponent(trailer.key)}?autoplay=1&rel=0`
+      : undefined,
+    seasons: (data.seasons || [])
+      .filter((s) => (s.season_number ?? 0) > 0)
+      .map((s) => ({
+        se: Number(s.season_number || 1),
+        ep: Number(s.episode_count || 1),
+        name: cleanText(s.name),
+        overview: cleanText(s.overview),
+        posterPath: s.poster_path ? `${TMDB_IMG_W500}${s.poster_path}` : undefined,
+      })),
+    cast: (data.credits?.cast || []).slice(0, 12).map((c) => ({
+      staffId: String(c.id || c.name),
+      name: cleanText(c.name),
+      character: cleanText(c.character),
+      avatarUrl: c.profile_path ? `${TMDB_IMG_W500}${c.profile_path}` : '',
+    })),
+    source: 'tmdb',
+  };
+}
+
 async function fetchDetail(mediaType: MediaType, id: string): Promise<MediaDetail | null> {
-  const cacheKey = `detail:${mediaType}:${id}`;
+  const cacheKey = `detail:${mediaType}:${id}:${Boolean(getTmdbCredential())}`;
   const cached = getCached<MediaDetail>(cacheKey);
   if (cached) return cached;
 
   await loadGenres().catch(() => []);
+
+  // Try NetMirror catalog detail first
   const primary = await fetchJson<{ results?: RawMediaRow[] }>(
     `${API_BASE_V3}/${mediaType}/${encodeURIComponent(id)}`
-  );
+  ).catch(() => ({ results: [] }));
   let row = primary.results?.[0];
 
   if (!row) {
@@ -393,8 +741,32 @@ async function fetchDetail(mediaType: MediaType, id: string): Promise<MediaDetai
     row = fallback.results?.[0];
   }
 
-  if (!row) return null;
-  const detail = mapMediaDetail(row);
+  let detail = row ? mapMediaDetail(row) : null;
+
+  // Enrich with TMDB if credential is present
+  const tmdbLookupId = detail?.tmdbId || id;
+  if (getTmdbCredential() && /^\d+$/.test(tmdbLookupId)) {
+    const tmdbDetail = await fetchTmdbDetail(detail?.mediaType || mediaType, tmdbLookupId);
+    if (tmdbDetail) {
+      if (!detail) {
+        detail = tmdbDetail;
+      } else {
+        detail = {
+          ...detail,
+          director: tmdbDetail.director || detail.director,
+          tagline: tmdbDetail.tagline || detail.tagline,
+          contentRating: tmdbDetail.contentRating || detail.contentRating,
+          languages: tmdbDetail.languages?.length ? tmdbDetail.languages : detail.languages,
+          trailerEmbedUrl: tmdbDetail.trailerEmbedUrl || detail.trailerEmbedUrl,
+          posterPath: tmdbDetail.posterPath || detail.posterPath,
+          seasons: detail.seasons.length > 0 ? detail.seasons : tmdbDetail.seasons,
+          cast: detail.cast.length > 0 ? detail.cast : tmdbDetail.cast,
+        };
+      }
+    }
+  }
+
+  if (!detail) return null;
   setCached(cacheKey, detail, 15 * 60 * 1000);
   return detail;
 }
@@ -407,13 +779,15 @@ app.get('/api/netmirror/genres', async (_req, res) => {
     const genres = await loadGenres();
     res.json({ genres });
   } catch (err) {
-    res.status(502).json({ error: 'Unable to load genres from NetMirror API', details: String(err) });
+    res.status(502).json({ error: 'Unable to load genres from catalog API', details: String(err) });
   }
 });
 
 app.get('/api/netmirror/home', async (_req, res) => {
   try {
-    const cached = getCached<HomeCatalogResponse>('home');
+    const hasTmdb = Boolean(getTmdbCredential());
+    const cacheKey = `home:${hasTmdb}`;
+    const cached = getCached<HomeCatalogResponse>(cacheKey);
     if (cached) {
       res.json(cached);
       return;
@@ -425,7 +799,7 @@ app.get('/api/netmirror/home', async (_req, res) => {
       fetchJson<{ pager?: { total_results?: number } }>(
         `${API_BASE_V3}/movies/list/filter?page=0`
       ).catch(() => ({ pager: { total_results: 120548 } })),
-      ...CURATED_COLLECTION_META.map((meta) =>
+      ...HOMEPAGE_COLLECTIONS.map((meta) =>
         fetchCollection(meta.id, 0).catch(() => ({
           results: [],
           pager: { currentPage: 0, itemsPerPage: 12, totalPages: 0, totalResults: 0 },
@@ -433,46 +807,48 @@ app.get('/api/netmirror/home', async (_req, res) => {
       ),
     ]);
 
-    const collections: CuratedCollection[] = CURATED_COLLECTION_META.map((meta, idx) => ({
+    const collections: CuratedCollection[] = HOMEPAGE_COLLECTIONS.map((meta, idx) => ({
       id: meta.id,
       title: meta.title,
       subtitle: meta.subtitle,
+      isTopTen: meta.isTopTen,
       items: collectionResponses[idx]?.results || [],
       totalResults: collectionResponses[idx]?.pager.totalResults || 0,
     })).filter((c) => c.items.length > 0);
 
-    // Pick a high-signal released featured item so Hero "Play Now" streams reliably
+    // Build up to 5 featured spotlight items for the full-width Featured Carousel
     const trendingItems = collections[0]?.items || [];
     const currentYear = new Date().getFullYear();
     const sortedCandidates = [...trendingItems].sort((a, b) => {
       const ay = Number(a.releaseYear) || currentYear + 1;
       const by = Number(b.releaseYear) || currentYear + 1;
-      const aReleased = ay < currentYear ? 1 : 0;
-      const bReleased = by < currentYear ? 1 : 0;
+      const aReleased = ay <= currentYear ? 1 : 0;
+      const bReleased = by <= currentYear ? 1 : 0;
       return bReleased - aReleased;
     });
-    let featured: MediaDetail | null = null;
-    for (const candidate of sortedCandidates.slice(0, 6)) {
+
+    const featuredList: MediaDetail[] = [];
+    for (const candidate of sortedCandidates.slice(0, 7)) {
+      if (featuredList.length >= 5) break;
       const detail = await fetchDetail(candidate.mediaType, candidate.id).catch(() => null);
-      if (detail) {
-        featured = detail;
-        if (detail.description && detail.description !== 'No synopsis available for this title yet.') {
-          break;
-        }
+      if (detail && detail.backdropPath) {
+        featuredList.push(detail);
       }
     }
 
     const payload: HomeCatalogResponse = {
-      featured,
+      featured: featuredList[0] || null,
+      featuredList,
       collections,
       genres,
       totalCatalogCount: Number(catalogProbe.pager?.total_results || 120548),
+      tmdbConnected: hasTmdb,
     };
 
-    setCached('home', payload, 5 * 60 * 1000);
+    setCached(cacheKey, payload, 5 * 60 * 1000);
     res.json(payload);
   } catch (err) {
-    res.status(502).json({ error: 'Failed to load NetMirror home catalog', details: String(err) });
+    res.status(502).json({ error: 'Failed to load catalog home feed', details: String(err) });
   }
 });
 
@@ -481,7 +857,7 @@ app.get('/api/netmirror/trending', async (req, res) => {
     const typeParam = String(req.query.type || 'all').toLowerCase();
     const filterType: 'all' | 'movie' | 'tv' =
       typeParam === 'movie' || typeParam === 'tv' ? typeParam : 'all';
-    const cacheKey = `trending:${filterType}`;
+    const cacheKey = `trending:${filterType}:${Boolean(getTmdbCredential())}`;
     const cached = getCached<CuratedCollection>(cacheKey);
     if (cached) {
       res.json(cached);
@@ -508,7 +884,7 @@ app.get('/api/netmirror/trending', async (req, res) => {
 
     const payload: CuratedCollection = {
       id: '11',
-      title: 'Trending Now',
+      title: 'Trending Today',
       subtitle: 'Most popular movies and web series streaming right now',
       items: combined,
       totalResults: page0.pager.totalResults || combined.length,
@@ -517,7 +893,7 @@ app.get('/api/netmirror/trending', async (req, res) => {
     setCached(cacheKey, payload, 5 * 60 * 1000);
     res.json(payload);
   } catch (err) {
-    res.status(502).json({ error: 'Failed to load Trending Now collection', details: String(err) });
+    res.status(502).json({ error: 'Failed to load Trending Today collection', details: String(err) });
   }
 });
 
@@ -536,38 +912,37 @@ app.get('/api/netmirror/browse', async (req, res) => {
   try {
     await loadGenres().catch(() => []);
     const page = Math.max(0, Number(req.query.page || 0));
-    const params = new URLSearchParams();
-    params.set('page', String(page));
-
     const type = String(req.query.type || '');
-    if (type === '1' || type === '2') {
-      params.set('type', type);
-    }
-
     const genreId = String(req.query.genreId || '').trim();
-    if (genreId) {
-      params.append('genre_ids[]', genreId);
-    }
-
     const platform = String(req.query.platform || '').trim();
-    if (platform) {
-      params.set('platform', platform);
-    }
-
     const dubbing = String(req.query.dubbing || '').trim();
     const country = String(req.query.country || '').trim();
+    const year = String(req.query.year || '').trim();
+    const sortBy = String(req.query.sortBy || 'date').trim();
+
+    if (type === 'anime' && getTmdbCredential()) {
+      const data = await fetchCollection('anime-collection', page);
+      res.json(data);
+      return;
+    }
+
+    const params = new URLSearchParams();
+    params.set('page', String(page));
+    if (type === '1' || type === '2') {
+      params.set('type', type);
+    } else if (type === 'anime') {
+      params.set('country', 'Japan');
+    }
+    if (genreId) params.append('genre_ids[]', genreId);
+    if (platform) params.set('platform', platform);
+
     if (dubbing === 'English' && !country) {
       params.set('country', 'United States');
     } else {
-      if (dubbing) {
-        params.set('dubbing', dubbing);
-      }
-      if (country) {
-        params.set('country', country);
-      }
+      if (dubbing) params.set('dubbing', dubbing);
+      if (country) params.set('country', country);
     }
 
-    const sortBy = String(req.query.sortBy || 'date').trim();
     if (sortBy === 'date' || sortBy === 'created' || sortBy === 'rating') {
       params.set('sort_by', sortBy);
     }
@@ -580,6 +955,9 @@ app.get('/api/netmirror/browse', async (req, res) => {
       results = filterByLanguage(results, 'hindi');
     } else if (dubbing === 'English') {
       results = filterByLanguage(results, 'english');
+    }
+    if (year && /^\d{4}$/.test(year)) {
+      results = results.filter((item) => item.releaseYear === year);
     }
     res.json({
       results,
@@ -613,6 +991,10 @@ app.get('/api/netmirror/search', async (req, res) => {
     const q = String(req.query.q || '').trim();
     const page = Math.max(0, Number(req.query.page || 0));
     const type = String(req.query.type || '').trim();
+    const year = String(req.query.year || '').trim();
+    const language = String(req.query.language || '').trim();
+    const mode = String(req.query.mode || 'all').trim(); // all | title | actor
+
     if (!q) {
       res.json({
         results: [],
@@ -622,6 +1004,36 @@ app.get('/api/netmirror/search', async (req, res) => {
     }
 
     await loadGenres().catch(() => []);
+
+    // Actor search via TMDB when configured
+    if (mode === 'actor' && getTmdbCredential()) {
+      const personRes = await tmdbFetch<{ results?: Array<{ id?: number }> }>('/search/person', {
+        query: q,
+      });
+      const personId = personRes?.results?.[0]?.id;
+      if (personId) {
+        const credits = await tmdbFetch<{ cast?: TmdbMediaRow[] }>(
+          `/person/${personId}/combined_credits`
+        );
+        let mapped = (credits?.cast || [])
+          .filter((c) => c.id && (c.poster_path || c.backdrop_path))
+          .map((c) => mapTmdbItem(c));
+        if (type === '1') mapped = mapped.filter((m) => m.mediaType === 'movie');
+        if (type === '2') mapped = mapped.filter((m) => m.mediaType === 'tv');
+        if (year) mapped = mapped.filter((m) => m.releaseYear === year);
+        res.json({
+          results: mapped.slice(0, 30),
+          pager: {
+            currentPage: 0,
+            itemsPerPage: 30,
+            totalPages: 1,
+            totalResults: mapped.length,
+          },
+        });
+        return;
+      }
+    }
+
     const encodedQuery = encodeURIComponent(q.replace(/\//g, '--slash--'));
     const params = new URLSearchParams({ page: String(page), p: '12' });
     if (type === '1' || type === '2') {
@@ -631,13 +1043,101 @@ app.get('/api/netmirror/search', async (req, res) => {
     const raw = await fetchJson<{ results?: RawMediaRow[]; pager?: unknown }>(
       `${API_BASE_V4}/api/search2/${encodedQuery}?${params.toString()}`
     );
-    const results = (raw.results || []).map(mapMediaItem).filter((item) => item.id);
+    let results = (raw.results || []).map(mapMediaItem).filter((item) => item.id);
+    if (year && /^\d{4}$/.test(year)) {
+      results = results.filter((item) => item.releaseYear === year);
+    }
+    if (language === 'Hindi') {
+      results = results.filter((item) => /hindi/i.test(item.title) || item.country === 'India');
+    } else if (language === 'English') {
+      results = filterByLanguage(results, 'english');
+    }
     res.json({
       results,
       pager: mapPager(raw.pager, results.length),
     });
   } catch (err) {
     res.status(502).json({ error: 'Search failed', details: String(err) });
+  }
+});
+
+app.get('/api/catalog/keywords', async (_req, res) => {
+  try {
+    const trending = await fetchCollection('11', 0).catch(() => ({
+      results: [] as MediaItem[],
+      pager: { currentPage: 0, itemsPerPage: 12, totalPages: 1, totalResults: 0 },
+    }));
+    const fromTrending = trending.results.slice(0, 8).map((item) => item.title);
+    const defaults = ['Dune', 'Stranger Things', 'Mirzapur', 'Solo Leveling', 'Pushpa', 'Squid Game'];
+    const keywords = Array.from(new Set([...fromTrending, ...defaults])).slice(0, 10);
+    res.json({ keywords });
+  } catch {
+    res.json({ keywords: ['Stranger Things', 'Mirzapur', 'Avengers', 'Squid Game', 'Solo Leveling'] });
+  }
+});
+
+app.get('/api/catalog/random', async (_req, res) => {
+  try {
+    const pools = await Promise.all([
+      fetchCollection('11', 0).catch(() => ({ results: [] as MediaItem[] })),
+      fetchCollection('popular-movies', 0).catch(() => ({ results: [] as MediaItem[] })),
+      fetchCollection('hindi-series', 0).catch(() => ({ results: [] as MediaItem[] })),
+    ]);
+    const all = pools.flatMap((p) => p.results).filter((item) => item.id && item.backdropPath);
+    if (all.length === 0) {
+      res.status(404).json({ error: 'No catalog titles available for random discovery.' });
+      return;
+    }
+    const picked = all[Math.floor(Math.random() * all.length)];
+    res.json({ item: picked });
+  } catch (err) {
+    res.status(502).json({ error: 'Random discovery failed', details: String(err) });
+  }
+});
+
+app.get('/api/catalog/season-episodes', async (req, res) => {
+  try {
+    const tmdbId = String(req.query.tmdbId || req.query.id || '').trim();
+    const season = Math.max(1, Number(req.query.season || 1));
+    const count = Math.max(1, Math.min(Number(req.query.count || 10), 100));
+    const backdropFallback = String(req.query.backdrop || '').trim();
+
+    if (tmdbId && getTmdbCredential() && /^\d+$/.test(tmdbId)) {
+      const tmdbSeason = await tmdbFetch<{
+        episodes?: Array<{
+          episode_number?: number;
+          name?: string;
+          overview?: string;
+          still_path?: string | null;
+          runtime?: number | null;
+          air_date?: string;
+        }>;
+      }>(`/tv/${encodeURIComponent(tmdbId)}/season/${season}`);
+
+      if (tmdbSeason?.episodes && tmdbSeason.episodes.length > 0) {
+        const episodes: EpisodeInfo[] = tmdbSeason.episodes.map((ep) => ({
+          episodeNumber: Number(ep.episode_number || 1),
+          name: cleanText(ep.name) || `Episode ${ep.episode_number || 1}`,
+          overview: cleanText(ep.overview),
+          stillPath: ep.still_path ? `${TMDB_IMG_W500}${ep.still_path}` : backdropFallback,
+          runtimeMinutes: ep.runtime || 45,
+          airDate: ep.air_date || '',
+        }));
+        res.json({ season, episodes });
+        return;
+      }
+    }
+
+    const episodes: EpisodeInfo[] = Array.from({ length: count }, (_, idx) => ({
+      episodeNumber: idx + 1,
+      name: `Episode ${idx + 1}`,
+      overview: `Season ${season}, Episode ${idx + 1} — Ready to stream in HD across multiple audio tracks.`,
+      stillPath: backdropFallback,
+      runtimeMinutes: 42,
+    }));
+    res.json({ season, episodes });
+  } catch (err) {
+    res.status(502).json({ error: 'Unable to load season episodes', details: String(err) });
   }
 });
 
@@ -654,7 +1154,7 @@ app.get('/api/netmirror/detail/:mediaType/:id', async (req, res) => {
     ]);
 
     if (!detail) {
-      res.status(404).json({ error: 'Title not found in NetMirror catalog' });
+      res.status(404).json({ error: 'Title not found in catalog' });
       return;
     }
 
@@ -663,7 +1163,16 @@ app.get('/api/netmirror/detail/:mediaType/:id', async (req, res) => {
       .filter((item) => item.id && item.id !== id)
       .slice(0, 12);
 
-    // Smart fallback when upstream related is empty: pull matching genre or collection titles
+    if (related.length === 0 && getTmdbCredential() && /^\d+$/.test(detail.tmdbId || id)) {
+      const tmdbRecs = await tmdbFetch<{ results?: TmdbMediaRow[] }>(
+        `/${detail.mediaType}/${encodeURIComponent(detail.tmdbId || id)}/recommendations`
+      );
+      related = (tmdbRecs?.results || [])
+        .filter((r) => r.id && (r.poster_path || r.backdrop_path))
+        .map((r) => mapTmdbItem(r, detail.mediaType))
+        .slice(0, 10);
+    }
+
     if (related.length === 0) {
       const fallbackParams = new URLSearchParams({
         page: '0',
@@ -726,6 +1235,10 @@ app.get('/api/netmirror/stream', async (req, res) => {
       }
     }
 
+    if (!tmdbId && /^\d+$/.test(id)) {
+      tmdbId = id;
+    }
+
     if (!tmdbId) {
       res.status(404).json({ error: 'No streaming server available for this title.' });
       return;
@@ -770,7 +1283,7 @@ app.get('/api/netmirror/stream', async (req, res) => {
 });
 
 async function startServer() {
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT || 3000);
 
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
@@ -788,7 +1301,7 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`NetMirror catalog server running on http://0.0.0.0:${PORT}`);
+    console.log(`Boflix catalog server running on http://0.0.0.0:${PORT}`);
   });
 }
 

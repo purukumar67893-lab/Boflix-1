@@ -2,6 +2,7 @@ import type {
   BrowseFilters,
   BrowseResponse,
   CuratedCollection,
+  EpisodeInfo,
   GenreItem,
   HomeCatalogResponse,
   MediaDetail,
@@ -54,6 +55,7 @@ export function browseCatalog(filters: BrowseFilters): Promise<BrowseResponse> {
   if (filters.platform) params.set('platform', filters.platform);
   if (filters.dubbing) params.set('dubbing', filters.dubbing);
   if (filters.country) params.set('country', filters.country);
+  if (filters.year) params.set('year', filters.year);
   if (filters.sortBy) params.set('sortBy', filters.sortBy);
   return apiGet<BrowseResponse>(`/api/netmirror/browse?${params.toString()}`);
 }
@@ -65,11 +67,42 @@ export function suggestTitles(query: string): Promise<{ results: MediaItem[] }> 
 export function searchTitles(
   query: string,
   page = 0,
-  type: '' | '1' | '2' = ''
+  type: '' | '1' | '2' = '',
+  extra?: { year?: string; language?: string; mode?: 'all' | 'title' | 'actor' }
 ): Promise<BrowseResponse> {
   const params = new URLSearchParams({ q: query, page: String(page) });
   if (type) params.set('type', type);
+  if (extra?.year) params.set('year', extra.year);
+  if (extra?.language) params.set('language', extra.language);
+  if (extra?.mode) params.set('mode', extra.mode);
   return apiGet<BrowseResponse>(`/api/netmirror/search?${params.toString()}`);
+}
+
+export function fetchTrendingKeywords(): Promise<{ keywords: string[] }> {
+  return apiGet<{ keywords: string[] }>('/api/catalog/keywords');
+}
+
+export function fetchRandomDiscovery(): Promise<{ item: MediaItem }> {
+  return apiGet<{ item: MediaItem }>('/api/catalog/random');
+}
+
+export function fetchSeasonEpisodes(params: {
+  id: string;
+  tmdbId?: string;
+  season: number;
+  count: number;
+  backdrop?: string;
+}): Promise<{ season: number; episodes: EpisodeInfo[] }> {
+  const qs = new URLSearchParams({
+    id: params.id,
+    season: String(params.season),
+    count: String(params.count),
+  });
+  if (params.tmdbId) qs.set('tmdbId', params.tmdbId);
+  if (params.backdrop) qs.set('backdrop', params.backdrop);
+  return apiGet<{ season: number; episodes: EpisodeInfo[] }>(
+    `/api/catalog/season-episodes?${qs.toString()}`
+  );
 }
 
 export function fetchTitleDetail(
@@ -127,6 +160,7 @@ export function fetchStreamServers(params: {
 }
 
 export function prefetchTitle(item: Pick<MediaItem, 'id' | 'mediaType' | 'title'>): void {
+  if (item.id.startsWith('custom_')) return;
   fetchTitleDetail(item.mediaType, item.id).catch(() => {});
   fetchStreamServers({
     id: item.id,

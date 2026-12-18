@@ -13,12 +13,12 @@ const LANGUAGE_CARDS: Array<{
 }> = [
   {
     label: 'Hindi Movies',
-    sublabel: 'Hindi Cinema & Dubbed',
+    sublabel: 'Bollywood & Hindi Dubbed',
     filters: { type: '1', dubbing: 'Hindi', sortBy: 'date' },
   },
   {
     label: 'English Movies',
-    sublabel: 'Original English Films',
+    sublabel: 'Hollywood & Global Films',
     filters: { type: '1', dubbing: 'English', sortBy: 'date' },
   },
   {
@@ -28,18 +28,18 @@ const LANGUAGE_CARDS: Array<{
   },
   {
     label: 'English Web Series',
-    sublabel: 'Original English Series',
+    sublabel: 'Prestige English Shows',
     filters: { type: '2', dubbing: 'English', sortBy: 'date' },
   },
   {
-    label: 'Telugu',
-    sublabel: 'Tollywood Cinema',
+    label: 'South Indian',
+    sublabel: 'Telugu · Tamil · Malayalam',
     filters: { type: 'all', dubbing: 'Telugu', sortBy: 'date' },
   },
   {
-    label: 'Tamil',
-    sublabel: 'Kollywood Hits',
-    filters: { type: 'all', dubbing: 'Tamil', sortBy: 'date' },
+    label: 'Anime & K-Drama',
+    sublabel: 'Japanese & Korean Hits',
+    filters: { type: 'anime', sortBy: 'rating' },
   },
 ];
 
@@ -49,12 +49,11 @@ export function CategoryStrip({ genres, onSelectCategory }: CategoryStripProps) 
   return (
     <section aria-label="Browse by Language and Genre" className="py-6 sm:py-8">
       <div className="mx-auto max-w-[1440px] px-4 sm:px-8 lg:px-12 space-y-6">
-        {/* Language-organized hubs */}
         <div>
           <div className="mb-3.5 flex items-center gap-2">
             <Globe className="h-4 w-4 text-rose-500 shrink-0" aria-hidden="true" />
-            <h2 className="font-display text-lg sm:text-xl font-semibold tracking-tight text-white">
-              Browse by Language
+            <h2 className="font-display text-lg sm:text-xl font-semibold tracking-tight text-zinc-900 dark:text-white">
+              Browse by Language &amp; Hub
             </h2>
           </div>
 
@@ -64,23 +63,24 @@ export function CategoryStrip({ genres, onSelectCategory }: CategoryStripProps) 
                 key={card.label}
                 type="button"
                 onClick={() => onSelectCategory(card.filters)}
-                className="group rounded-xl border border-white/10 bg-[#141418] px-4 py-3.5 text-left transition-colors hover:border-rose-500/50 hover:bg-[#191920] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
+                className="group rounded-xl border border-zinc-200 dark:border-white/10 bg-white dark:bg-[#141418] px-4 py-3.5 text-left transition-colors hover:border-rose-500/60 hover:bg-rose-50/50 dark:hover:bg-[#191920] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
               >
-                <p className="font-display text-sm font-semibold text-white group-hover:text-rose-300 transition-colors">
+                <p className="font-display text-sm font-semibold text-zinc-900 dark:text-white group-hover:text-rose-600 dark:group-hover:text-rose-300 transition-colors">
                   {card.label}
                 </p>
-                <p className="mt-0.5 text-xs text-zinc-400 line-clamp-1">{card.sublabel}</p>
+                <p className="mt-0.5 text-xs text-zinc-600 dark:text-zinc-400 line-clamp-1">
+                  {card.sublabel}
+                </p>
               </button>
             ))}
           </div>
         </div>
 
-        {/* Clean Genres Strip */}
         {topGenres.length > 0 && (
           <div>
             <div className="mb-3 flex items-center gap-2">
               <Layers className="h-4 w-4 text-rose-500 shrink-0" aria-hidden="true" />
-              <h2 className="font-display text-lg sm:text-xl font-semibold tracking-tight text-white">
+              <h2 className="font-display text-lg sm:text-xl font-semibold tracking-tight text-zinc-900 dark:text-white">
                 Genres
               </h2>
             </div>
@@ -91,7 +91,7 @@ export function CategoryStrip({ genres, onSelectCategory }: CategoryStripProps) 
                   key={genre.tid}
                   type="button"
                   onClick={() => onSelectCategory({ type: 'all', genreId: genre.tid, sortBy: 'date' })}
-                  className="inline-flex min-h-[36px] items-center gap-2 rounded-lg border border-white/10 bg-[#141418] px-3.5 text-xs font-medium text-zinc-200 transition-colors hover:border-rose-500/50 hover:bg-rose-600/15 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
+                  className="inline-flex min-h-[36px] items-center gap-2 rounded-lg border border-zinc-200 dark:border-white/10 bg-white dark:bg-[#141418] px-3.5 text-xs font-medium text-zinc-800 dark:text-zinc-200 transition-colors hover:border-rose-500/60 hover:bg-rose-600/10 dark:hover:bg-rose-600/15 hover:text-rose-700 dark:hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
                 >
                   <span>{genre.name}</span>
                   <span className="font-mono text-[11px] text-zinc-500 tabular-nums">
